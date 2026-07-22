@@ -37,8 +37,6 @@ export default defineContentScript({
             `一次最多翻譯 ${MAX_SELECTED_TEXT_LENGTH.toLocaleString()} 個字元。`,
             true,
           );
-        } else {
-          close();
         }
         return;
       }
@@ -84,6 +82,5 @@ export default defineContentScript({
         void translateSelection();
       }
     });
-    window.addEventListener("scroll", close, { passive: true });
   },
 });
