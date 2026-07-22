@@ -1,0 +1,20 @@
+{
+  "name": "highlight-translator",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "Translate selected English webpage text into Traditional Chinese with a user-provided OpenAI API key.",
+  "scripts": {
+    "dev": "wxt",
+    "build": "wxt build",
+    "zip": "wxt zip",
+    "prepare": "wxt prepare",
+    "test": "vitest run",
+    "typecheck": "tsc --noEmit"
+  },
+  "devDependencies": {
+    "typescript": "^5.7.2",
+    "vitest": "^3.2.4",
+    "wxt": "^0.20.11"
+  }
+}
