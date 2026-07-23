@@ -22,6 +22,9 @@ export default defineContentScript({
     let selected: { text: string; anchor: DOMRect } | null = null;
     let lastAction: ReaderAction = "translate";
     let lastQuestion = "";
+    let pointerDown:
+      | { x: number; y: number; selection: string }
+      | null = null;
 
     const cancel = () => {
       if (activeId) {
@@ -142,10 +145,24 @@ export default defineContentScript({
       }
     };
 
-    document.addEventListener("pointerup", () => {
+    document.addEventListener("pointerup", (event) => {
+      const started = pointerDown;
+      pointerDown = null;
+      if (
+        started &&
+        Math.hypot(event.clientX - started.x, event.clientY - started.y) < 4 &&
+        (window.getSelection()?.toString() ?? "") === started.selection
+      ) {
+        return;
+      }
       window.setTimeout(captureSelection, 0);
     });
-    document.addEventListener("pointerdown", () => {
+    document.addEventListener("pointerdown", (event) => {
+      pointerDown = {
+        x: event.clientX,
+        y: event.clientY,
+        selection: window.getSelection()?.toString() ?? "",
+      };
       close();
       void browser.runtime
         .sendMessage({ type: CLOSE_PANEL })

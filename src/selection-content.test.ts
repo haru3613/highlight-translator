@@ -38,20 +38,32 @@ describe("selection content script", () => {
     state.validation = { ok: false, reason: "empty" };
   });
 
-  it("keeps the assistant on scroll but closes it on an outside press", async () => {
+  it("closes on an outside click without blocking a new drag selection", async () => {
     let main: (() => void) | undefined;
-    const documentHandlers = new Map<string, () => void>();
+    const documentHandlers = new Map<
+      string,
+      (event?: { clientX: number; clientY: number }) => void
+    >();
+    const anchor = { bottom: 40, left: 20, top: 20 };
+    state.validation = { ok: true, text: "Hello" };
 
     vi.stubGlobal("defineContentScript", (config: { main: () => void }) => {
       main = config.main;
       return config;
     });
     vi.stubGlobal("document", {
-      addEventListener: (type: string, handler: () => void) =>
+      addEventListener: (
+        type: string,
+        handler: (event?: { clientX: number; clientY: number }) => void,
+      ) =>
         documentHandlers.set(type, handler),
     });
     vi.stubGlobal("window", {
-      getSelection: () => ({ rangeCount: 0, toString: () => "" }),
+      getSelection: () => ({
+        rangeCount: 1,
+        toString: () => "Hello",
+        getRangeAt: () => ({ getBoundingClientRect: () => anchor }),
+      }),
       setTimeout: (callback: () => void) => callback(),
     });
     const sendMessage = vi.fn().mockResolvedValue(undefined);
@@ -63,10 +75,17 @@ describe("selection content script", () => {
     main?.();
     documentHandlers.get("pointerup")?.();
 
-    expect(assistant.hide).not.toHaveBeenCalled();
-    documentHandlers.get("pointerdown")?.();
+    expect(assistant.showToolbar).toHaveBeenCalledWith(anchor);
+    assistant.showToolbar.mockClear();
+    documentHandlers.get("pointerdown")?.({ clientX: 10, clientY: 10 });
+    documentHandlers.get("pointerup")?.({ clientX: 10, clientY: 10 });
     expect(assistant.hide).toHaveBeenCalledOnce();
+    expect(assistant.showToolbar).not.toHaveBeenCalled();
     expect(sendMessage).toHaveBeenCalledWith({ type: CLOSE_PANEL });
+
+    documentHandlers.get("pointerdown")?.({ clientX: 10, clientY: 10 });
+    documentHandlers.get("pointerup")?.({ clientX: 30, clientY: 10 });
+    expect(assistant.showToolbar).toHaveBeenCalledWith(anchor);
   });
 
   it("shows the toolbar first, then runs the chosen short-text action", async () => {
@@ -130,7 +149,10 @@ describe("selection content script", () => {
   it("routes long selections to the native side panel", async () => {
     const anchor = { bottom: 40, left: 20, top: 20 };
     let main: (() => void) | undefined;
-    const documentHandlers = new Map<string, () => void>();
+    const documentHandlers = new Map<
+      string,
+      (event?: { clientX: number; clientY: number }) => void
+    >();
     state.validation = { ok: true, text: "A".repeat(501) };
     state.presentation = "panel";
     const sendMessage = vi.fn().mockResolvedValue({ ok: true });
@@ -140,7 +162,10 @@ describe("selection content script", () => {
       return config;
     });
     vi.stubGlobal("document", {
-      addEventListener: (type: string, handler: () => void) => {
+      addEventListener: (
+        type: string,
+        handler: (event?: { clientX: number; clientY: number }) => void,
+      ) => {
         documentHandlers.set(type, handler);
       },
     });
@@ -168,7 +193,7 @@ describe("selection content script", () => {
       text: "A".repeat(501),
       action: "summarize",
     });
-    documentHandlers.get("pointerdown")?.();
+    documentHandlers.get("pointerdown")?.({ clientX: 10, clientY: 10 });
     expect(sendMessage).toHaveBeenCalledWith({ type: CLOSE_PANEL });
     expect(assistant.showLoading).not.toHaveBeenCalled();
   });
