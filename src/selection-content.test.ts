@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { OPEN_PANEL, RUN_ACTION } from "./messages";
+import { CLOSE_PANEL, OPEN_PANEL, RUN_ACTION } from "./messages";
 
 const assistant = vi.hoisted(() => ({
   hide: vi.fn(),
@@ -38,7 +38,7 @@ describe("selection content script", () => {
     state.validation = { ok: false, reason: "empty" };
   });
 
-  it("keeps the assistant visible while scrolling or clicking elsewhere", async () => {
+  it("keeps the assistant on scroll but closes it on an outside press", async () => {
     let main: (() => void) | undefined;
     const documentHandlers = new Map<string, () => void>();
 
@@ -54,12 +54,19 @@ describe("selection content script", () => {
       getSelection: () => ({ rangeCount: 0, toString: () => "" }),
       setTimeout: (callback: () => void) => callback(),
     });
+    const sendMessage = vi.fn().mockResolvedValue(undefined);
+    vi.stubGlobal("browser", {
+      runtime: { sendMessage },
+    });
 
     await import("../entrypoints/selection.content");
     main?.();
     documentHandlers.get("pointerup")?.();
 
     expect(assistant.hide).not.toHaveBeenCalled();
+    documentHandlers.get("pointerdown")?.();
+    expect(assistant.hide).toHaveBeenCalledOnce();
+    expect(sendMessage).toHaveBeenCalledWith({ type: CLOSE_PANEL });
   });
 
   it("shows the toolbar first, then runs the chosen short-text action", async () => {
@@ -123,7 +130,7 @@ describe("selection content script", () => {
   it("routes long selections to the native side panel", async () => {
     const anchor = { bottom: 40, left: 20, top: 20 };
     let main: (() => void) | undefined;
-    let pointerup: (() => void) | undefined;
+    const documentHandlers = new Map<string, () => void>();
     state.validation = { ok: true, text: "A".repeat(501) };
     state.presentation = "panel";
     const sendMessage = vi.fn().mockResolvedValue({ ok: true });
@@ -134,7 +141,7 @@ describe("selection content script", () => {
     });
     vi.stubGlobal("document", {
       addEventListener: (type: string, handler: () => void) => {
-        if (type === "pointerup") pointerup = handler;
+        documentHandlers.set(type, handler);
       },
     });
     vi.stubGlobal("window", {
@@ -151,8 +158,9 @@ describe("selection content script", () => {
 
     await import("../entrypoints/selection.content");
     main?.();
-    pointerup?.();
+    documentHandlers.get("pointerup")?.();
     state.callbacks?.onAction("summarize");
+    await Promise.resolve();
     await Promise.resolve();
 
     expect(sendMessage).toHaveBeenCalledWith({
@@ -160,6 +168,8 @@ describe("selection content script", () => {
       text: "A".repeat(501),
       action: "summarize",
     });
+    documentHandlers.get("pointerdown")?.();
+    expect(sendMessage).toHaveBeenCalledWith({ type: CLOSE_PANEL });
     expect(assistant.showLoading).not.toHaveBeenCalled();
   });
 });

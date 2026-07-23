@@ -378,6 +378,7 @@ export function createSelectionAssistant(
   });
   card.append(header, body, footer);
   root.append(style, toolbar, card);
+  host.addEventListener("pointerdown", (event) => event.stopPropagation());
   host.addEventListener("pointerup", (event) => event.stopPropagation());
   document.documentElement.append(host);
 

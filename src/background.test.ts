@@ -1,12 +1,23 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { ACTIVE_CONTEXT_KEY, OPEN_PANEL, RUN_ACTION } from "./messages";
+import {
+  CLOSE_PANEL,
+  GET_PANEL_CONTEXT,
+  OPEN_PANEL,
+  PANEL_CONTEXT_READY,
+  panelContextKey,
+  RUN_ACTION,
+} from "./messages";
 
 const settings = vi.hoisted(() => ({
   value: { apiKey: "", model: "gpt-5.4-mini" },
 }));
 const runReaderAction = vi.hoisted(() => vi.fn());
+const closePanel = vi.hoisted(() => vi.fn().mockResolvedValue(undefined));
 const openPanel = vi.hoisted(() => vi.fn().mockResolvedValue(undefined));
 const setSession = vi.hoisted(() => vi.fn().mockResolvedValue(undefined));
+const getSession = vi.hoisted(() => vi.fn().mockResolvedValue({}));
+const removeSession = vi.hoisted(() => vi.fn().mockResolvedValue(undefined));
+const sendMessage = vi.hoisted(() => vi.fn().mockResolvedValue(undefined));
 
 vi.mock("./settings", () => ({
   loadSettings: () => Promise.resolve({ ...settings.value }),
@@ -22,6 +33,7 @@ async function messageListener(): Promise<
   vi.stubGlobal("defineBackground", (main: () => void) => main());
   vi.stubGlobal("browser", {
     runtime: {
+      sendMessage,
       onMessage: {
         addListener: (
           next: (message: unknown, sender?: unknown) => unknown,
@@ -30,9 +42,13 @@ async function messageListener(): Promise<
         },
       },
     },
-    sidePanel: { open: openPanel },
+    sidePanel: { close: closePanel, open: openPanel },
     storage: {
-      session: { set: setSession },
+      session: {
+        get: getSession,
+        remove: removeSession,
+        set: setSession,
+      },
       local: { get: vi.fn(), set: vi.fn() },
     },
   });
@@ -46,8 +62,13 @@ describe("background translation errors", () => {
   beforeEach(() => {
     vi.resetModules();
     runReaderAction.mockReset();
+    closePanel.mockClear();
     openPanel.mockClear();
+    getSession.mockClear();
+    removeSession.mockClear();
+    sendMessage.mockClear();
     setSession.mockClear();
+    vi.stubGlobal("crypto", { randomUUID: () => "context-1" });
     settings.value = { apiKey: "", model: "gpt-5.4-mini" };
   });
 
@@ -110,23 +131,134 @@ describe("background translation errors", () => {
   it("opens the native side panel with transient selection context", async () => {
     const listener = await messageListener();
 
-    await expect(
-      listener(
-        {
-          type: OPEN_PANEL,
-          text: "A".repeat(501),
-          action: "summarize",
-        },
-        { tab: { id: 42 } },
-      ),
-    ).resolves.toEqual({ ok: true });
+    const opened = listener(
+      {
+        type: OPEN_PANEL,
+        text: "A".repeat(501),
+        action: "summarize",
+      },
+      { tab: { id: 42 } },
+    );
+    expect(openPanel).toHaveBeenCalledWith({ tabId: 42 });
+    await expect(opened).resolves.toEqual({ ok: true });
 
     expect(setSession).toHaveBeenCalledWith({
-      [ACTIVE_CONTEXT_KEY]: {
+      [panelContextKey(42)]: {
+        id: "context-1",
         text: "A".repeat(501),
         action: "summarize",
       },
     });
-    expect(openPanel).toHaveBeenCalledWith({ tabId: 42 });
+    expect(sendMessage).toHaveBeenCalledWith({
+      type: PANEL_CONTEXT_READY,
+      tabId: 42,
+      contextId: "context-1",
+    });
+
+    await expect(
+      listener({
+        type: GET_PANEL_CONTEXT,
+        tabId: 42,
+        contextId: "context-1",
+      }),
+    ).resolves.toEqual({
+      ok: true,
+      context: {
+        id: "context-1",
+        text: "A".repeat(501),
+        action: "summarize",
+      },
+    });
+    expect(removeSession).toHaveBeenCalledWith(panelContextKey(42));
+
+    await expect(
+      listener({
+        type: GET_PANEL_CONTEXT,
+        tabId: 7,
+        contextId: "context-1",
+      }),
+    ).resolves.toEqual({
+      ok: false,
+      error: "這個選取內容已被較新的操作取代。",
+    });
+  });
+
+  it("closes the global side panel for the requesting window", async () => {
+    const listener = await messageListener();
+
+    await listener(
+      { type: CLOSE_PANEL },
+      { tab: { id: 42, windowId: 9 } },
+    );
+
+    expect(closePanel).toHaveBeenCalledWith({ windowId: 9 });
+  });
+
+  it("does not consume an older context after a newer selection arrives", async () => {
+    let releaseFirstSave: (() => void) | undefined;
+    const firstSave = new Promise<void>((resolve) => {
+      releaseFirstSave = resolve;
+    });
+    setSession
+      .mockImplementationOnce(() => firstSave)
+      .mockResolvedValueOnce(undefined);
+    let nextContext = 0;
+    vi.stubGlobal("crypto", {
+      randomUUID: () => `context-${++nextContext}`,
+    });
+    const listener = await messageListener();
+
+    const firstOpen = listener(
+      { type: OPEN_PANEL, text: "A".repeat(501), action: "summarize" },
+      { tab: { id: 42 } },
+    );
+    const firstRead = listener({
+      type: GET_PANEL_CONTEXT,
+      tabId: 42,
+      contextId: "context-1",
+    });
+    await listener(
+      { type: OPEN_PANEL, text: "B".repeat(501), action: "explain" },
+      { tab: { id: 42 } },
+    );
+    releaseFirstSave?.();
+
+    await expect(firstOpen).resolves.toEqual({ ok: true });
+    await expect(firstRead).resolves.toEqual({
+      ok: false,
+      error: "這個選取內容已被較新的操作取代。",
+    });
+    expect(removeSession).not.toHaveBeenCalled();
+  });
+
+  it("does not delete a newer context when an older panel open fails", async () => {
+    let rejectFirstSave: ((error: Error) => void) | undefined;
+    const firstSave = new Promise<void>((_resolve, reject) => {
+      rejectFirstSave = reject;
+    });
+    setSession
+      .mockImplementationOnce(() => firstSave)
+      .mockResolvedValueOnce(undefined);
+    let nextContext = 0;
+    vi.stubGlobal("crypto", {
+      randomUUID: () => `context-${++nextContext}`,
+    });
+    const listener = await messageListener();
+
+    const firstOpen = listener(
+      { type: OPEN_PANEL, text: "A".repeat(501), action: "summarize" },
+      { tab: { id: 42 } },
+    );
+    await listener(
+      { type: OPEN_PANEL, text: "B".repeat(501), action: "explain" },
+      { tab: { id: 42 } },
+    );
+    rejectFirstSave?.(new Error("storage failed"));
+
+    await expect(firstOpen).resolves.toEqual({
+      ok: false,
+      error: "無法開啟閱讀助手。",
+    });
+    expect(removeSession).not.toHaveBeenCalled();
   });
 });

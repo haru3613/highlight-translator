@@ -54,6 +54,10 @@ class FakeElement {
   submit(): void {
     this.listeners.get("submit")?.({ preventDefault() {} });
   }
+
+  trigger(type: string, event: { preventDefault(): void }): void {
+    this.listeners.get(type)?.(event);
+  }
 }
 
 it("exposes distinct reader actions and keeps result controls outside the live region", async () => {
@@ -95,6 +99,12 @@ it("exposes distinct reader actions and keeps result controls outside the live r
   const result = elements.find((element) => element.className === "result");
 
   assistant.showToolbar(anchor);
+  const stopPropagation = vi.fn();
+  elements[0]?.trigger("pointerdown", {
+    preventDefault() {},
+    stopPropagation,
+  } as unknown as { preventDefault(): void });
+  expect(stopPropagation).toHaveBeenCalledOnce();
   byText("白話解釋")?.click();
   expect(onAction).toHaveBeenCalledWith("explain");
 

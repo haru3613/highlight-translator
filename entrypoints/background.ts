@@ -1,10 +1,15 @@
 import {
-  ACTIVE_CONTEXT_KEY,
+  isGetPanelContextMessage,
   isCancelMessage,
+  isClosePanelMessage,
   isOpenPanelMessage,
+  isReaderContext,
   isRunActionMessage,
   isSaveResultMessage,
+  PANEL_CONTEXT_READY,
+  panelContextKey,
   SAVED_RESULTS_KEY,
+  type ReaderContext,
   type RunActionResponse,
 } from "../src/messages";
 import { runReaderAction } from "../src/openai";
@@ -13,11 +18,21 @@ import { loadSettings } from "../src/settings";
 
 export default defineBackground(() => {
   const active = new Map<string, AbortController>();
+  const pendingPanelContexts = new Map<
+    number,
+    { id: string; saved: Promise<ReaderContext> }
+  >();
+  const latestPanelContextIds = new Map<number, string>();
 
   browser.runtime.onMessage.addListener((message, sender) => {
     if (isCancelMessage(message)) {
       active.get(message.id)?.abort();
       return;
+    }
+    if (isClosePanelMessage(message)) {
+      const windowId = sender.tab?.windowId;
+      if (windowId === undefined || !browser.sidePanel.close) return;
+      return browser.sidePanel.close({ windowId }).catch(() => undefined);
     }
     if (isOpenPanelMessage(message)) {
       const validation = validateSelectedText(message.text);
@@ -25,18 +40,82 @@ export default defineBackground(() => {
       if (!validation.ok || tabId === undefined) {
         return Promise.resolve({ ok: false, error: "無法開啟閱讀助手。" });
       }
-      // ponytail: one active selection; key by window if concurrent-window usage matters.
-      const save = browser.storage.session.set({
-        [ACTIVE_CONTEXT_KEY]: {
-          text: validation.text,
-          action: message.action,
-        },
-      });
+      const context: ReaderContext = {
+        id: crypto.randomUUID(),
+        text: validation.text,
+        action: message.action,
+      };
+      const key = panelContextKey(tabId);
+      const save = browser.storage.session
+        .set({
+          [key]: {
+            id: context.id,
+            text: validation.text,
+            action: message.action,
+          },
+        })
+        .then(async () => {
+          await browser.runtime
+            .sendMessage({
+              type: PANEL_CONTEXT_READY,
+              tabId,
+              contextId: context.id,
+            })
+            .catch(() => undefined);
+          return context;
+        });
+      pendingPanelContexts.set(tabId, { id: context.id, saved: save });
+      latestPanelContextIds.set(tabId, context.id);
+      // Keep this synchronous with the action message to preserve user activation.
       const open = browser.sidePanel.open({ tabId });
       return Promise.all([save, open]).then(
         () => ({ ok: true }),
-        () => ({ ok: false, error: "無法開啟閱讀助手。" }),
+        async () => {
+          if (
+            pendingPanelContexts.get(tabId)?.saved === save &&
+            latestPanelContextIds.get(tabId) === context.id
+          ) {
+            const removal = browser.storage.session.remove(key);
+            pendingPanelContexts.delete(tabId);
+            latestPanelContextIds.delete(tabId);
+            await removal.catch(() => undefined);
+          }
+          return { ok: false, error: "無法開啟閱讀助手。" };
+        },
       );
+    }
+    if (isGetPanelContextMessage(message)) {
+      return (async () => {
+        const key = panelContextKey(message.tabId);
+        const pending = pendingPanelContexts.get(message.tabId);
+        if (
+          message.contextId &&
+          latestPanelContextIds.get(message.tabId) !== message.contextId
+        ) {
+          return { ok: false, error: "這個選取內容已被較新的操作取代。" };
+        }
+        const stored = pending
+          ? await pending.saved
+          : (await browser.storage.session.get(key))[key];
+        if (!isReaderContext(stored)) {
+          return { ok: false, error: "找不到這個分頁的選取內容。" };
+        }
+        const latestId = latestPanelContextIds.get(message.tabId);
+        if (
+          (latestId !== undefined && latestId !== stored.id) ||
+          (pending !== undefined &&
+            pendingPanelContexts.get(message.tabId) !== pending)
+        ) {
+          return { ok: false, error: "這個選取內容已被較新的操作取代。" };
+        }
+        const removal = browser.storage.session.remove(key);
+        if (pendingPanelContexts.get(message.tabId) === pending) {
+          pendingPanelContexts.delete(message.tabId);
+        }
+        if (latestId === stored.id) latestPanelContextIds.delete(message.tabId);
+        await removal;
+        return { ok: true, context: stored };
+      })();
     }
     if (isSaveResultMessage(message)) {
       return (async () => {

@@ -1,5 +1,6 @@
 import {
   CANCEL,
+  CLOSE_PANEL,
   OPEN_PANEL,
   RUN_ACTION,
   SAVE_RESULT,
@@ -143,6 +144,12 @@ export default defineContentScript({
 
     document.addEventListener("pointerup", () => {
       window.setTimeout(captureSelection, 0);
+    });
+    document.addEventListener("pointerdown", () => {
+      close();
+      void browser.runtime
+        .sendMessage({ type: CLOSE_PANEL })
+        .catch(() => undefined);
     });
     document.addEventListener("keyup", (event) => {
       if (event.key === "Escape") close();

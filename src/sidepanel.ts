@@ -1,6 +1,8 @@
 import {
-  ACTIVE_CONTEXT_KEY,
   CANCEL,
+  GET_PANEL_CONTEXT,
+  isPanelContextReadyMessage,
+  isReaderContext,
   RUN_ACTION,
   SAVE_RESULT,
   type ReaderAction,
@@ -41,6 +43,10 @@ let currentAction: ReaderAction = "translate";
 let currentResult = "";
 let retryQuestion = "";
 let nextErrorAction: "settings" | "retry" | undefined;
+let panelTabId: number | null = null;
+let panelWindowId: number | null = null;
+let loadedContextId = "";
+let requestedContextId = "";
 
 function selectTab(action: ReaderAction): void {
   currentAction = action;
@@ -114,18 +120,52 @@ async function run(action: ReaderAction, askedQuestion = ""): Promise<void> {
 }
 
 function loadContext(next: unknown): void {
-  if (
-    !next ||
-    typeof next !== "object" ||
-    typeof (next as ReaderContext).text !== "string"
-  ) {
-    return;
-  }
-  context = next as ReaderContext;
+  if (!isReaderContext(next) || next.id === loadedContextId) return;
+  loadedContextId = next.id;
+  context = next;
   empty.hidden = true;
   content.hidden = false;
   source.textContent = context.text;
   void run(context.action);
+}
+
+function clearContext(): void {
+  cancel();
+  context = null;
+  loadedContextId = "";
+  requestedContextId = "";
+  currentResult = "";
+  empty.hidden = false;
+  content.hidden = true;
+  footer.hidden = true;
+}
+
+async function requestContext(contextId?: string): Promise<void> {
+  if (panelTabId === null) return;
+  const tabId = panelTabId;
+  if (contextId) requestedContextId = contextId;
+  const response = (await browser.runtime.sendMessage({
+    type: GET_PANEL_CONTEXT,
+    tabId,
+    contextId,
+  })) as
+    | { ok: true; context: ReaderContext }
+    | { ok: false; error: string };
+  if (
+    tabId === panelTabId &&
+    response?.ok &&
+    (!contextId || response.context.id === contextId) &&
+    (!requestedContextId || response.context.id === requestedContextId)
+  ) {
+    loadContext(response.context);
+  }
+}
+
+function activateTab(tabId: number): void {
+  if (panelTabId === tabId) return;
+  clearContext();
+  panelTabId = tabId;
+  void requestContext();
 }
 
 for (const tab of tabs) {
@@ -168,12 +208,22 @@ save.addEventListener("click", () => {
       () => (save.textContent = "儲存失敗"),
     );
 });
-browser.storage.onChanged.addListener((changes, area) => {
-  if (area === "session" && changes[ACTIVE_CONTEXT_KEY]?.newValue) {
-    loadContext(changes[ACTIVE_CONTEXT_KEY].newValue);
+browser.runtime.onMessage.addListener((message) => {
+  if (
+    isPanelContextReadyMessage(message) &&
+    message.tabId === panelTabId
+  ) {
+    void requestContext(message.contextId);
   }
 });
-void browser.storage.session
-  .get(ACTIVE_CONTEXT_KEY)
-  .then((stored) => loadContext(stored[ACTIVE_CONTEXT_KEY]));
+browser.tabs.onActivated.addListener(({ tabId, windowId }) => {
+  if (windowId === panelWindowId) activateTab(tabId);
+});
+void browser.tabs
+  .query({ active: true, currentWindow: true })
+  .then(([tab]) => {
+    if (tab?.id === undefined) return;
+    panelWindowId = tab.windowId;
+    activateTab(tab.id);
+  });
 window.addEventListener("unload", cancel);
