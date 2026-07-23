@@ -15,11 +15,23 @@ function status(text: string, error = false): void {
 async function main(): Promise<void> {
   const apiKey = element<HTMLInputElement>("apiKey");
   const model = element<HTMLInputElement>("model");
+  const keyState = element<HTMLElement>("keyState");
+  const save = element<HTMLButtonElement>("save");
+  const clear = element<HTMLButtonElement>("clear");
   let settings = await loadSettings();
   model.value = settings.model;
-  apiKey.placeholder = settings.apiKey ? "已儲存；留空會保留原金鑰" : "sk-…";
 
-  element<HTMLButtonElement>("save").addEventListener("click", () => {
+  const renderSettingsState = () => {
+    const hasKey = Boolean(settings.apiKey);
+    apiKey.placeholder = hasKey ? "輸入新金鑰以更換" : "sk-…";
+    keyState.textContent = hasKey ? "API key 已設定" : "尚未設定";
+    keyState.classList.toggle("ready", hasKey);
+    save.textContent = hasKey ? "儲存變更" : "儲存並開始使用";
+    clear.hidden = !hasKey;
+  };
+  renderSettingsState();
+
+  save.addEventListener("click", () => {
     void (async () => {
       const nextKey = apiKey.value.trim() || settings.apiKey;
       if (!nextKey) {
@@ -32,18 +44,18 @@ async function main(): Promise<void> {
       };
       await saveSettings(settings);
       apiKey.value = "";
-      apiKey.placeholder = "已儲存；留空會保留原金鑰";
-      status("已儲存。現在反白網頁英文即可翻譯。");
+      renderSettingsState();
+      status("設定完成，現在反白網頁英文即可翻譯。");
     })().catch((error) => status(String(error), true));
   });
 
-  element<HTMLButtonElement>("clear").addEventListener("click", () => {
+  clear.addEventListener("click", () => {
     void (async () => {
       settings = { ...settings, apiKey: "" };
       await saveSettings(settings);
       apiKey.value = "";
-      apiKey.placeholder = "sk-…";
-      status("API key 已清除。");
+      renderSettingsState();
+      status("API key 已移除。");
     })().catch((error) => status(String(error), true));
   });
 }
