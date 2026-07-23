@@ -1,5 +1,9 @@
 import { describe, expect, it } from "vitest";
-import { validateSelectedText } from "./selection";
+import {
+  getSelectionPresentation,
+  LONG_SELECTION_THRESHOLD,
+  validateSelectedText,
+} from "./selection";
 
 describe("validateSelectedText", () => {
   it("accepts trimmed English text", () => {
@@ -23,5 +27,16 @@ describe("validateSelectedText", () => {
       ok: false,
       reason: "too-long",
     });
+  });
+});
+
+describe("getSelectionPresentation", () => {
+  it("keeps short selections inline and sends longer text to the panel", () => {
+    expect(getSelectionPresentation("x".repeat(LONG_SELECTION_THRESHOLD))).toBe(
+      "card",
+    );
+    expect(
+      getSelectionPresentation("x".repeat(LONG_SELECTION_THRESHOLD + 1)),
+    ).toBe("panel");
   });
 });

@@ -1,6 +1,14 @@
-import { CANCEL, TRANSLATE, type TranslateResponse } from "../src/messages";
 import {
-  createTranslationBubble,
+  CANCEL,
+  OPEN_PANEL,
+  RUN_ACTION,
+  SAVE_RESULT,
+  type ReaderAction,
+  type RunActionResponse,
+} from "../src/messages";
+import {
+  createSelectionAssistant,
+  getSelectionPresentation,
   MAX_SELECTED_TEXT_LENGTH,
   validateSelectedText,
 } from "../src/selection";
@@ -10,7 +18,9 @@ export default defineContentScript({
   runAt: "document_idle",
   main() {
     let activeId: string | null = null;
-    let lastText = "";
+    let selected: { text: string; anchor: DOMRect } | null = null;
+    let lastAction: ReaderAction = "translate";
+    let lastQuestion = "";
 
     const cancel = () => {
       if (activeId) {
@@ -20,75 +30,119 @@ export default defineContentScript({
     };
     const close = () => {
       cancel();
-      lastText = "";
-      bubble.hide();
+      selected = null;
+      assistant.hide();
     };
-    const bubble = createTranslationBubble({
+    const assistant = createSelectionAssistant({
       onClose: close,
       onOpenSettings: () => void browser.runtime.openOptionsPage(),
       onRetry: () => {
-        lastText = "";
-        void translateSelection();
+        void runAction(lastAction, lastQuestion);
+      },
+      onAction: (action) => void chooseAction(action),
+      onAsk: (question) => void runAction("ask", question),
+      onSave: async (source, result, action) => {
+        await browser.runtime.sendMessage({
+          type: SAVE_RESULT,
+          source,
+          result,
+          action,
+        });
       },
     });
 
-    const translateSelection = async () => {
+    const captureSelection = () => {
       const selection = window.getSelection();
       const validation = validateSelectedText(selection?.toString() ?? "");
       if (!validation.ok) {
         if (validation.reason === "too-long" && selection?.rangeCount) {
           cancel();
-          lastText = "";
-          bubble.show(
+          selected = null;
+          assistant.showError(
             selection.getRangeAt(0).getBoundingClientRect(),
-            `一次最多翻譯 ${MAX_SELECTED_TEXT_LENGTH.toLocaleString()} 個字元。`,
-            "error",
+            `一次最多處理 ${MAX_SELECTED_TEXT_LENGTH.toLocaleString()} 個字元。`,
           );
         }
         return;
       }
-      if (!selection?.rangeCount || validation.text === lastText) return;
+      if (!selection?.rangeCount) return;
 
       cancel();
-      lastText = validation.text;
-      const anchor = selection.getRangeAt(0).getBoundingClientRect();
+      selected = {
+        text: validation.text,
+        anchor: selection.getRangeAt(0).getBoundingClientRect(),
+      };
+      assistant.showToolbar(selected.anchor);
+    };
+
+    const chooseAction = async (action: ReaderAction) => {
+      if (!selected) return;
+      lastAction = action;
+      lastQuestion = "";
+      if (getSelectionPresentation(selected.text) === "panel") {
+        const response = (await browser.runtime.sendMessage({
+          type: OPEN_PANEL,
+          text: selected.text,
+          action,
+        })) as { ok?: boolean; error?: string };
+        if (!response?.ok) {
+          assistant.showError(
+            selected.anchor,
+            response?.error || "無法開啟閱讀助手。",
+          );
+        }
+        return;
+      }
+      if (action === "ask") {
+        assistant.showQuestion(selected.anchor, selected.text);
+        return;
+      }
+      await runAction(action);
+    };
+
+    const runAction = async (action: ReaderAction, question = "") => {
+      if (!selected) return;
+      lastAction = action;
+      lastQuestion = question;
+      cancel();
+      const { text, anchor } = selected;
       const id = crypto.randomUUID();
       activeId = id;
-      bubble.show(anchor, "翻譯中…", "loading");
+      assistant.showLoading(anchor, action);
 
       try {
         const response = (await browser.runtime.sendMessage({
-          type: TRANSLATE,
+          type: RUN_ACTION,
           id,
-          text: validation.text,
-        })) as TranslateResponse;
+          text,
+          action,
+          question,
+        })) as RunActionResponse;
         if (activeId !== id) return;
         if (!response?.ok) {
           activeId = null;
-          bubble.show(
+          assistant.showError(
             anchor,
-            response?.error || "翻譯失敗",
-            "error",
+            response?.error || "處理失敗",
             response?.action || "retry",
           );
           return;
         }
         activeId = null;
-        bubble.show(anchor, response.text, "success", "copy");
+        assistant.showResult(anchor, action, text, response.text);
       } catch (error) {
         if (activeId !== id) return;
         activeId = null;
-        bubble.show(
+        assistant.showError(
           anchor,
           error instanceof Error ? error.message : String(error),
-          "error",
           "retry",
         );
       }
     };
 
     document.addEventListener("pointerup", () => {
-      window.setTimeout(() => void translateSelection(), 0);
+      window.setTimeout(captureSelection, 0);
     });
     document.addEventListener("keyup", (event) => {
       if (event.key === "Escape") close();
@@ -96,7 +150,7 @@ export default defineContentScript({
         event.shiftKey ||
         ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === "a")
       ) {
-        void translateSelection();
+        captureSelection();
       }
     });
   },

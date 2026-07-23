@@ -1,4 +1,5 @@
 import type { Settings } from "./settings";
+import type { ReaderAction } from "./messages";
 
 const RESPONSES_URL = "https://api.openai.com/v1/responses";
 
@@ -42,9 +43,22 @@ export function extractOutputText(payload: unknown): string {
   return text;
 }
 
-export async function translateWithOpenAI(
+const INSTRUCTIONS: Record<ReaderAction, string> = {
+  translate:
+    "Faithfully translate the selected webpage text into natural Traditional Chinese used in Taiwan. Preserve names, numbers, formatting, nuance, and line breaks. Do not add explanations.",
+  explain:
+    "Explain in plain Traditional Chinese used in Taiwan what the selected webpage text actually means. Clarify jargon and implied meaning. Prefer practical understanding over sentence-by-sentence translation.",
+  summarize:
+    "Summarize the selected webpage text in Traditional Chinese used in Taiwan. Extract only the facts, decisions, caveats, and actions the reader needs to know.",
+  ask:
+    "Answer the user's question in Traditional Chinese used in Taiwan using only the selected webpage text as context. If the context is insufficient, say what cannot be determined.",
+};
+
+export async function runReaderAction(
   settings: Settings,
   text: string,
+  action: ReaderAction,
+  question = "",
   fetchImpl: FetchImpl = fetch,
   signal?: AbortSignal,
 ): Promise<string> {
@@ -56,9 +70,11 @@ export async function translateWithOpenAI(
     },
     body: JSON.stringify({
       model: settings.model,
-      instructions:
-        "Translate the selected webpage text into natural Traditional Chinese used in Taiwan. Preserve names, numbers, formatting, and line breaks. Return only the translation.",
-      input: text,
+      instructions: `${INSTRUCTIONS[action]} Return only the requested result.`,
+      input:
+        action === "ask"
+          ? `Selected text:\n${text}\n\nQuestion:\n${question}`
+          : text,
       max_output_tokens: 2_000,
       store: false,
     }),
