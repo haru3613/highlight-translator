@@ -5,7 +5,7 @@ export interface Settings {
 
 export const DEFAULT_SETTINGS: Settings = {
   apiKey: "",
-  model: "gpt-5.4-mini",
+  model: "gpt-4o-mini",
 };
 
 const STORAGE_KEY = "highlight-translator.settings";
