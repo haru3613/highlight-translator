@@ -14,7 +14,7 @@ export interface CancelMessage {
 
 export type TranslateResponse =
   | { ok: true; text: string }
-  | { ok: false; error: string };
+  | { ok: false; error: string; action?: "settings" | "retry" };
 
 export function isTranslateMessage(value: unknown): value is TranslateMessage {
   if (!value || typeof value !== "object") return false;

@@ -30,7 +30,8 @@ export default defineBackground(() => {
         if (!settings.apiKey) {
           return {
             ok: false,
-            error: "請先點 extension 圖示並儲存 OpenAI API key。",
+            error: "請先設定 OpenAI API key。",
+            action: "settings",
           };
         }
         const text = await translateWithOpenAI(
@@ -41,9 +42,16 @@ export default defineBackground(() => {
         );
         return { ok: true, text };
       } catch (error) {
+        const message = error instanceof Error ? error.message : String(error);
+        const invalidKey =
+          /api key/i.test(message) &&
+          /(401|incorrect|invalid|unauthori[sz]ed)/i.test(message);
         return {
           ok: false,
-          error: error instanceof Error ? error.message : String(error),
+          error: invalidKey
+            ? "OpenAI API key 無效，請更新設定。"
+            : "翻譯失敗，請稍後重試。",
+          action: invalidKey ? "settings" : "retry",
         };
       } finally {
         if (active.get(message.id) === controller) active.delete(message.id);

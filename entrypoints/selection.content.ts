@@ -23,7 +23,14 @@ export default defineContentScript({
       lastText = "";
       bubble.hide();
     };
-    const bubble = createTranslationBubble(close);
+    const bubble = createTranslationBubble({
+      onClose: close,
+      onOpenSettings: () => void browser.runtime.openOptionsPage(),
+      onRetry: () => {
+        lastText = "";
+        void translateSelection();
+      },
+    });
 
     const translateSelection = async () => {
       const selection = window.getSelection();
@@ -35,7 +42,7 @@ export default defineContentScript({
           bubble.show(
             selection.getRangeAt(0).getBoundingClientRect(),
             `一次最多翻譯 ${MAX_SELECTED_TEXT_LENGTH.toLocaleString()} 個字元。`,
-            true,
+            "error",
           );
         }
         return;
@@ -47,7 +54,7 @@ export default defineContentScript({
       const anchor = selection.getRangeAt(0).getBoundingClientRect();
       const id = crypto.randomUUID();
       activeId = id;
-      bubble.show(anchor, "翻譯中…");
+      bubble.show(anchor, "翻譯中…", "loading");
 
       try {
         const response = (await browser.runtime.sendMessage({
@@ -56,16 +63,26 @@ export default defineContentScript({
           text: validation.text,
         })) as TranslateResponse;
         if (activeId !== id) return;
+        if (!response?.ok) {
+          activeId = null;
+          bubble.show(
+            anchor,
+            response?.error || "翻譯失敗",
+            "error",
+            response?.action || "retry",
+          );
+          return;
+        }
         activeId = null;
-        if (!response?.ok) throw new Error(response?.error || "翻譯失敗");
-        bubble.show(anchor, response.text);
+        bubble.show(anchor, response.text, "success", "copy");
       } catch (error) {
         if (activeId !== id) return;
         activeId = null;
         bubble.show(
           anchor,
           error instanceof Error ? error.message : String(error),
-          true,
+          "error",
+          "retry",
         );
       }
     };
