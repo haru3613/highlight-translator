@@ -10,7 +10,7 @@
 <h1 align="center">Highlight Translator</h1>
 
 <p align="center">
-  Select English. Read Traditional Chinese. Stay on the page.
+  Select English. Choose how to understand it. Stay on the page.
 </p>
 
 <p align="center">
@@ -25,9 +25,9 @@
   </a>
 </p>
 
-Highlight Translator is a focused Chrome extension that translates English
-text selected on a webpage into natural Traditional Chinese. Translation
-appears beside the selection, so the reading flow stays on the current page.
+Highlight Translator is a focused Chrome reading assistant for selected English
+text. A compact toolbar lets you translate, explain, summarize, or ask about
+the selection without leaving the current page.
 
 ```text
 Select:  Technology should make reading easier.
@@ -36,18 +36,20 @@ Result:  科技應該讓閱讀更輕鬆。
 
 ## Why Highlight Translator?
 
-- **Inline translation:** select English text and read the result beside it.
+- **Four distinct actions:** faithful translation, plain-language explanation,
+  essential summary, or contextual Q&A.
+- **Length-aware reading:** short selections stay in a floating card; selections
+  over 500 characters open in Chrome's Side Panel beside the original page.
 - **Bring your own key:** requests use your OpenAI API key and chosen model.
 - **No developer server:** selected text goes directly from the extension to
   the OpenAI API.
-- **Focused and quiet:** no ads, analytics, account system, or translation
-  history.
+- **Focused and quiet:** no ads, analytics, or account system.
 
 ## Requirements
 
 - Google Chrome or another Chromium browser that supports Manifest V3
 - Node.js 22.13 or newer for local development
-- An OpenAI API key for translation requests
+- An OpenAI API key for reading-assistant requests
 
 ## Install from source
 
@@ -66,16 +68,18 @@ Open `chrome://extensions`, enable **Developer mode**, choose
 1. Open the extension from the browser toolbar.
 2. Enter your OpenAI API key and save.
 3. Select English text on an HTTP or HTTPS webpage.
-4. Copy, close, or retry the translation from the inline result.
+4. Choose **Translate**, **Explain**, **Summarize**, or **Ask** from the toolbar.
+5. Copy or save the result; short text stays inline and long text opens in the
+   Side Panel.
 
 The default model is `gpt-4o-mini`. It can be changed under advanced settings.
 
 ## Privacy and permissions
 
-- `storage` stores the API key and model setting in `chrome.storage.local`.
-- HTTP and HTTPS page access detects user-selected text and renders the inline
-  translation result.
-- `https://api.openai.com/*` sends translation requests directly to OpenAI.
+- `storage` stores settings and results the user explicitly saves.
+- `sidePanel` displays long-text results beside the original webpage.
+- HTTP and HTTPS page access detects user-selected text and renders the toolbar.
+- `https://api.openai.com/*` sends requested reading actions directly to OpenAI.
 - Requests use `store: false`.
 - The content script never reads the stored API key.
 
@@ -98,23 +102,25 @@ Vitest.
 entrypoints/
 ├── background.ts          OpenAI requests and cancellation
 ├── options.html           API key and model settings
-└── selection.content.ts   Selection detection and inline UI
+├── selection.content.ts   Selection detection and inline UI
+└── sidepanel.html         Long-selection reading assistant
 
 src/
 ├── openai.ts              Responses API client
-├── selection.ts           Validation and translation bubble
+├── selection.ts           Validation, toolbar, and floating card
+├── sidepanel.ts           Side Panel interactions
 └── settings.ts            Local settings persistence
 ```
 
 ## Limitations
 
-- Translation requires an active internet connection and a valid OpenAI API
+- AI reading actions require an active internet connection and a valid OpenAI API
   key; API usage may incur charges on the user's OpenAI account.
 - A selection must contain English letters and may contain at most 5,000
   characters.
 - Chrome internal pages and other restricted browser surfaces are not
   supported.
-- Translation quality and availability depend on the selected OpenAI model and
+- Output quality and availability depend on the selected OpenAI model and
   API service.
 
 ## Contributing and security

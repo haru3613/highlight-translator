@@ -45,7 +45,7 @@ async function main(): Promise<void> {
       await saveSettings(settings);
       apiKey.value = "";
       renderSettingsState();
-      status("設定完成，現在反白網頁英文即可翻譯。");
+      status("設定完成，現在反白網頁英文即可選擇閱讀方式。");
     })().catch((error) => status(String(error), true));
   });
 

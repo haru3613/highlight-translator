@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
-import { extractOutputText, translateWithOpenAI } from "./openai";
+import { extractOutputText, runReaderAction } from "./openai";
 
 describe("extractOutputText", () => {
   it("collects output_text from every message item", () => {
@@ -27,7 +27,7 @@ describe("extractOutputText", () => {
   });
 });
 
-describe("translateWithOpenAI", () => {
+describe("runReaderAction", () => {
   it("uses the Responses API without storing selected text", async () => {
     const fetchImpl = vi.fn(
       async (
@@ -53,9 +53,11 @@ describe("translateWithOpenAI", () => {
     );
 
     await expect(
-      translateWithOpenAI(
+      runReaderAction(
         { apiKey: "secret", model: "gpt-5.4-mini" },
         "Hello",
+        "translate",
+        "",
         fetchImpl,
       ),
     ).resolves.toBe("你好");
@@ -68,5 +70,43 @@ describe("translateWithOpenAI", () => {
       input: "Hello",
       store: false,
     });
+    expect(JSON.parse(init.body).instructions).toMatch(/faithfully translate/i);
+  });
+
+  it("keeps the question separate from its selected-text context", async () => {
+    const fetchImpl = vi.fn(
+      async (
+        _url: string,
+        _init: {
+          method: string;
+          headers: Record<string, string>;
+          body: string;
+          signal?: AbortSignal;
+        },
+      ) =>
+        new Response(
+          JSON.stringify({
+            output: [
+              {
+                type: "message",
+                content: [{ type: "output_text", text: "回答" }],
+              },
+            ],
+          }),
+        ),
+    );
+
+    await runReaderAction(
+      { apiKey: "secret", model: "gpt-5.4-mini" },
+      "SQLite is the boundary.",
+      "ask",
+      "What is the boundary?",
+      fetchImpl,
+    );
+
+    const body = JSON.parse(fetchImpl.mock.calls[0]![1].body);
+    expect(body.instructions).toMatch(/using only the selected/i);
+    expect(body.input).toContain("Selected text:\nSQLite is the boundary.");
+    expect(body.input).toContain("Question:\nWhat is the boundary?");
   });
 });

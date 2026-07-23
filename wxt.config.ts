@@ -3,7 +3,7 @@ import { defineConfig } from "wxt";
 export default defineConfig({
   manifest: {
     name: "Highlight Translator",
-    description: "反白英文，使用自己的 OpenAI API key 翻譯成繁體中文。",
+    description: "反白英文，立即翻譯、白話解釋、摘要或詢問內容。",
     permissions: ["storage"],
     host_permissions: ["https://api.openai.com/*"],
     action: {

@@ -3,7 +3,7 @@
   "version": "0.1.0",
   "private": true,
   "type": "module",
-  "description": "Translate selected English webpage text into Traditional Chinese with a user-provided OpenAI API key.",
+  "description": "Translate, explain, summarize, or ask about selected English webpage text.",
   "scripts": {
     "dev": "wxt",
     "build": "wxt build",

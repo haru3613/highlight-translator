@@ -1,5 +1,5 @@
 import { expect, it, vi } from "vitest";
-import { createTranslationBubble } from "./selection";
+import { createSelectionAssistant } from "./selection";
 
 class FakeClassList {
   values = new Set<string>();
@@ -15,12 +15,17 @@ class FakeElement {
   classList = new FakeClassList();
   className = "";
   hidden = false;
+  placeholder = "";
   style: Record<string, string> = {};
   textContent = "";
   type = "";
-  private listeners = new Map<string, () => void>();
+  value = "";
+  private listeners = new Map<string, (event: { preventDefault(): void }) => void>();
 
-  addEventListener(type: string, listener: () => void): void {
+  addEventListener(
+    type: string,
+    listener: (event: { preventDefault(): void }) => void,
+  ): void {
     this.listeners.set(type, listener);
   }
 
@@ -35,21 +40,33 @@ class FakeElement {
   }
 
   click(): void {
-    this.listeners.get("click")?.();
+    this.listeners.get("click")?.({ preventDefault() {} });
   }
+
+  focus(): void {}
 
   getBoundingClientRect(): { height: number; width: number } {
     return { height: 100, width: 320 };
   }
 
   setAttribute(): void {}
+
+  submit(): void {
+    this.listeners.get("submit")?.({ preventDefault() {} });
+  }
+
+  trigger(type: string, event: { preventDefault(): void }): void {
+    this.listeners.get(type)?.(event);
+  }
 }
 
-it("offers copy and settings actions without placing buttons in the live region", async () => {
+it("exposes distinct reader actions and keeps result controls outside the live region", async () => {
   const elements: FakeElement[] = [];
   const timers: Array<() => void> = [];
   const writeText = vi.fn().mockResolvedValue(undefined);
-  const onOpenSettings = vi.fn();
+  const onAction = vi.fn();
+  const onAsk = vi.fn();
+  const onSave = vi.fn();
   vi.stubGlobal("document", {
     createElement: () => {
       const element = new FakeElement();
@@ -68,31 +85,51 @@ it("offers copy and settings actions without placing buttons in the live region"
     },
   });
 
-  const bubble = createTranslationBubble({
+  const assistant = createSelectionAssistant({
     onClose: vi.fn(),
-    onOpenSettings,
+    onOpenSettings: vi.fn(),
     onRetry: vi.fn(),
+    onAction,
+    onAsk,
+    onSave,
   });
   const anchor = { bottom: 40, left: 20, top: 20 } as DOMRect;
-  const action = elements.find((element) => element.className === "action");
+  const byText = (text: string) =>
+    elements.find((element) => element.textContent === text);
   const result = elements.find((element) => element.className === "result");
 
-  bubble.show(anchor, "翻譯結果", "success", "copy");
-  action?.click();
+  assistant.showToolbar(anchor);
+  const stopPropagation = vi.fn();
+  elements[0]?.trigger("pointerdown", {
+    preventDefault() {},
+    stopPropagation,
+  } as unknown as { preventDefault(): void });
+  expect(stopPropagation).toHaveBeenCalledOnce();
+  byText("白話解釋")?.click();
+  expect(onAction).toHaveBeenCalledWith("explain");
+
+  assistant.showLoading(anchor, "explain");
+  assistant.showError(anchor, "請先設定 API key。", "settings");
+  expect(
+    elements.find((element) => element.className === "title")?.textContent,
+  ).toBe("白話解釋");
+
+  assistant.showResult(anchor, "translate", "Hello", "你好");
+  byText("複製")?.click();
+  byText("儲存")?.click();
   await Promise.resolve();
 
-  expect(writeText).toHaveBeenCalledWith("翻譯結果");
-  expect(action?.textContent).toBe("已複製");
+  expect(writeText).toHaveBeenCalledWith("你好");
+  expect(onSave).toHaveBeenCalledWith("Hello", "你好", "translate");
   expect(result?.children).toEqual([]);
-  timers[0]?.();
-  expect(action?.textContent).toBe("複製");
+  timers.forEach((timer) => timer());
 
-  bubble.show(anchor, "請先設定 API key。", "error", "settings");
-  action?.click();
-  expect(onOpenSettings).toHaveBeenCalledOnce();
-
-  vi.stubGlobal("navigator", {});
-  bubble.show(anchor, "翻譯結果", "success", "copy");
-  expect(() => action?.click()).not.toThrow();
-  expect(action?.textContent).toBe("複製失敗");
+  assistant.showQuestion(anchor, "Hello");
+  const input = elements.find(
+    (element) => element.placeholder === "你想知道什麼？",
+  );
+  const form = elements.find((element) => element.className === "question");
+  if (input) input.value = "這句話的前提是什麼？";
+  form?.submit();
+  expect(onAsk).toHaveBeenCalledWith("這句話的前提是什麼？");
 });
