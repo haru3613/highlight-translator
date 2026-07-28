@@ -24,6 +24,13 @@ export default defineBackground(() => {
   >();
   const latestPanelContextIds = new Map<number, string>();
 
+  browser.runtime.onInstalled.addListener(({ reason }) => {
+    if (reason !== "install") return;
+    void browser.tabs
+      .create({ url: browser.runtime.getURL("/options.html?onboarding=1") })
+      .catch(() => undefined);
+  });
+
   browser.runtime.onMessage.addListener((message, sender) => {
     if (isCancelMessage(message)) {
       active.get(message.id)?.abort();

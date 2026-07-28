@@ -18,22 +18,32 @@ const setSession = vi.hoisted(() => vi.fn().mockResolvedValue(undefined));
 const getSession = vi.hoisted(() => vi.fn().mockResolvedValue({}));
 const removeSession = vi.hoisted(() => vi.fn().mockResolvedValue(undefined));
 const sendMessage = vi.hoisted(() => vi.fn().mockResolvedValue(undefined));
+const createTab = vi.hoisted(() => vi.fn().mockResolvedValue(undefined));
 
 vi.mock("./settings", () => ({
   loadSettings: () => Promise.resolve({ ...settings.value }),
 }));
 vi.mock("./openai", () => ({ runReaderAction }));
 
-async function messageListener(): Promise<
-  (message: unknown, sender?: unknown) => unknown
-> {
+async function backgroundListeners(): Promise<{
+  message: (message: unknown, sender?: unknown) => unknown;
+  installed: (details: { reason: string }) => void;
+}> {
   let listener:
     | ((message: unknown, sender?: unknown) => unknown)
     | undefined;
+  let installedListener: ((details: { reason: string }) => void) | undefined;
   vi.stubGlobal("defineBackground", (main: () => void) => main());
   vi.stubGlobal("browser", {
     runtime: {
+      getURL: (path: string) =>
+        `chrome-extension://test/${path.replace(/^\//, "")}`,
       sendMessage,
+      onInstalled: {
+        addListener: (next: (details: { reason: string }) => void) => {
+          installedListener = next;
+        },
+      },
       onMessage: {
         addListener: (
           next: (message: unknown, sender?: unknown) => unknown,
@@ -42,6 +52,7 @@ async function messageListener(): Promise<
         },
       },
     },
+    tabs: { create: createTab },
     sidePanel: { close: closePanel, open: openPanel },
     storage: {
       session: {
@@ -55,7 +66,14 @@ async function messageListener(): Promise<
 
   await import("../entrypoints/background");
   if (!listener) throw new Error("Message listener was not registered");
-  return listener;
+  if (!installedListener) throw new Error("Install listener was not registered");
+  return { message: listener, installed: installedListener };
+}
+
+async function messageListener(): Promise<
+  (message: unknown, sender?: unknown) => unknown
+> {
+  return (await backgroundListeners()).message;
 }
 
 describe("background translation errors", () => {
@@ -68,8 +86,21 @@ describe("background translation errors", () => {
     removeSession.mockClear();
     sendMessage.mockClear();
     setSession.mockClear();
+    createTab.mockClear();
     vi.stubGlobal("crypto", { randomUUID: () => "context-1" });
     settings.value = { apiKey: "", model: "gpt-5.4-mini" };
+  });
+
+  it("opens onboarding only after a fresh install", async () => {
+    const { installed } = await backgroundListeners();
+
+    installed({ reason: "update" });
+    expect(createTab).not.toHaveBeenCalled();
+
+    installed({ reason: "install" });
+    expect(createTab).toHaveBeenCalledWith({
+      url: "chrome-extension://test/options.html?onboarding=1",
+    });
   });
 
   it("directs a missing-key error to extension settings", async () => {

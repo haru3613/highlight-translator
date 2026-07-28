@@ -13,6 +13,13 @@ function status(text: string, error = false): void {
 }
 
 async function main(): Promise<void> {
+  const onboarding =
+    new URLSearchParams(globalThis.location?.search ?? "").get("onboarding") ===
+    "1";
+  document.body?.classList.toggle("onboarding", onboarding);
+  document
+    .querySelectorAll<HTMLElement>(".onboarding-only")
+    .forEach((node) => (node.hidden = !onboarding));
   const apiKey = element<HTMLInputElement>("apiKey");
   const model = element<HTMLInputElement>("model");
   const keyState = element<HTMLElement>("keyState");
